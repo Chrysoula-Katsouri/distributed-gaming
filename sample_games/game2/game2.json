@@ -1,0 +1,11 @@
+{
+  "GameName": "MagicRoulette",
+  "ProviderName": "provider1",
+  "Stars": 3,
+  "NoOfVotes": 40,
+  "GameLogo": "sample_games/game2/logo.png",
+  "MinBet": 1,
+  "MaxBet": 50,
+  "RiskLevel": "medium",
+  "HashKey": "secretKey456"
+}

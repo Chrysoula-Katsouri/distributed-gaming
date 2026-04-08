@@ -1,0 +1,11 @@
+{
+  "GameName": "RegalSpins",
+  "ProviderName": "provider2",
+  "Stars": 5,
+  "NoOfVotes": 10,
+  "GameLogo": "sample_games/game3/logo.png",
+  "MinBet": 5,
+  "MaxBet": 100,
+  "RiskLevel": "high",
+  "HashKey": "secretKey789"
+}
