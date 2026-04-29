@@ -16,13 +16,7 @@
         <module>srg</module>
         <module>manager</module>
         <module>player</module>
-        <module>common</module>
-        <module>master</module>
-        <module>worker</module>
-        <module>reducer</module>
-        <module>srg</module>
-        <module>manager</module>
-        <module>player</module>
+
     </modules>
 
     <properties>

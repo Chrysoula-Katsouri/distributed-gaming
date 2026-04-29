@@ -3,108 +3,92 @@ package master;
 import common.protocol.Message;
 import common.protocol.MessageType;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.UUID;
 
 /**
- * Orchestrates the MapReduce process:
+ * Orchestrates the MapReduce process.
  *
- * 1. MAP phase: sends the request to ALL workers in PARALLEL
- *    (each worker is contacted in a separate thread)
- * 2. Collects all partial results
- * 3. REDUCE phase: sends all partial results to the Reducer
- * 4. Returns the final merged result
+ * Flow:
+ * 1. Master sends MAP_REQUEST to Workers (with reducerHost, masterPort)
+ * 2. Workers send results to Reducer directly
+ * 3. Reducer collects, reduces, connects TO Master (port 5000) and sends result
+ * 4. ClientHandler receives REDUCE_RESPONSE, stores in resultStore
+ * 5. This thread wakes up and returns the result
  *
- * This is used for:
- * - Search: filters sent to all workers, results merged
- * - Profit by provider: provider name sent to all workers, profits summed
- * - Profit by player: player ID sent to all workers, profits summed
+ * No temporary ServerSocket needed — Reducer connects to Master's main port.
  */
 public class MapReduceCoordinator {
     private final List<WorkerConnection> workers;
-    private final ReducerConnection reducer;
+    private final String reducerHost;
+    private final int reducerPort;
+    private final int masterPort;
+    private final MapReduceResultStore resultStore;
 
     public MapReduceCoordinator(List<WorkerConnection> workers,
-                                ReducerConnection reducer) {
+                                String reducerHost, int reducerPort,
+                                int masterPort,
+                                MapReduceResultStore resultStore) {
         this.workers = workers;
-        this.reducer = reducer;
+        this.reducerHost = reducerHost;
+        this.reducerPort = reducerPort;
+        this.masterPort = masterPort;
+        this.resultStore = resultStore;
     }
 
-    /**
-     * Execute a full MapReduce operation.
-     *
-     * @param mapRequest  the message to send to each worker (map phase)
-     * @param reduceType  "search", "profitByProvider", or "profitByPlayer"
-     * @return the final reduced result
-     */
     public JSONObject executeMapReduce(Message mapRequest, String reduceType)
             throws IOException, InterruptedException {
 
         int numWorkers = workers.size();
+        String mapId = UUID.randomUUID().toString();
 
-        // === MAP PHASE: send to all workers in parallel ===
-        JSONArray[] workerResults = new JSONArray[numWorkers];
+        System.out.println("[MapReduce] Starting mapId=" + mapId
+                + " | type=" + reduceType + " | workers=" + numWorkers);
+
+        // === STEP 1: Send MAP_REQUEST to all Workers in PARALLEL ===
+        JSONObject mapPayload = mapRequest.getPayload();
+        mapPayload.put("mapId", mapId);
+        mapPayload.put("reducerHost", reducerHost);
+        mapPayload.put("reducerPort", reducerPort);
+        mapPayload.put("numWorkers", numWorkers);
+        mapPayload.put("reduceType", reduceType);
+        mapPayload.put("masterPort", masterPort);
+        mapPayload.put("masterHost", "localhost");  // Reducer will connect here
+
+        Message enrichedMapRequest = new Message(mapRequest.getType(), mapPayload);
+
         Thread[] mapThreads = new Thread[numWorkers];
-
         for (int i = 0; i < numWorkers; i++) {
             final int workerIndex = i;
             final WorkerConnection worker = workers.get(i);
 
             mapThreads[i] = new Thread(() -> {
                 try {
-                    Message response = worker.sendAndReceive(mapRequest);
-                    JSONObject payload = response.getPayload();
-
-                    // Extract the array of results from the worker's response
-                    if (payload.has("games")) {
-                        workerResults[workerIndex] = payload.getJSONArray("games");
-                    } else if (payload.has("profits")) {
-                        workerResults[workerIndex] = payload.getJSONArray("profits");
-                    } else if (payload.has("playerProfit")) {
-                        // Wrap single object in array for uniform reduce processing
-                        JSONArray arr = new JSONArray();
-                        arr.put(payload.getJSONObject("playerProfit"));
-                        workerResults[workerIndex] = arr;
-                    } else {
-                        workerResults[workerIndex] = new JSONArray();
-                    }
+                    worker.sendAndReceive(enrichedMapRequest);
+                    System.out.println("[MapReduce] Worker " + workerIndex + " acknowledged");
                 } catch (IOException e) {
                     System.out.println("[MapReduce] Worker " + workerIndex
                             + " error: " + e.getMessage());
-                    workerResults[workerIndex] = new JSONArray();
                 }
             });
             mapThreads[i].start();
         }
 
-        // Wait for all map threads to finish
+        // Wait for all Workers to respond "OK"
         for (Thread t : mapThreads) {
             t.join();
         }
+        System.out.println("[MapReduce] All workers done. Waiting for Reducer result...");
 
-        System.out.println("[MapReduce] Map phase complete. Collected results from "
-                + numWorkers + " workers.");
+        // === STEP 2: Wait for Reducer to send result to Master ===
+        // Reducer connects to Master's port (5000), sends REDUCE_RESPONSE
+        // ClientHandler stores it in resultStore and notifies us
+        JSONObject result = resultStore.waitForResult(mapId);
 
-        // === REDUCE PHASE: send all results to the Reducer ===
-        JSONObject reducePayload = new JSONObject();
-        reducePayload.put("reduceType", reduceType);
-        reducePayload.put("numWorkers", numWorkers);
-
-        // Pack all worker results into a single array
-        JSONArray allResults = new JSONArray();
-        for (JSONArray result : workerResults) {
-            allResults.put(result != null ? result : new JSONArray());
-        }
-        reducePayload.put("workerResults", allResults);
-
-        Message reduceRequest = new Message(MessageType.REDUCE_REQUEST, reducePayload);
-        Message reduceResponse = reducer.sendAndReceive(reduceRequest);
-
-        System.out.println("[MapReduce] Reduce phase complete.");
-
-        return reduceResponse.getPayload();
+        System.out.println("[MapReduce] Complete for mapId=" + mapId);
+        return result;
     }
 }

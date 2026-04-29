@@ -24,3 +24,4 @@ public class Protocol {
         return Message.fromJson(json);
     }
 }
+

@@ -93,7 +93,7 @@ public class Game {
         this.totalPayouts += payout;
     }
 
-    public double getProfit() {
+    public synchronized double getProfit() {
         return totalBetsReceived - totalPayouts;
     }
 }

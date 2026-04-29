@@ -11,17 +11,21 @@ import java.io.IOException;
 import java.net.Socket;
 
 /**
- * TCP client that connects to the Secure Random Generator server.
+ * TCP client που επικοινωνεί με τον SRG server.
  *
- * Each game has its own SRGClient instance with a persistent TCP connection.
- * When a bet is placed, this client requests a random number,
- * receives it along with a hash, and verifies the hash using the game's secret.
+ * Νέα αρχιτεκτονική:
+ *   - Δεν υπάρχει init handshake (ο SRG ξέρει ήδη το secret από το SRG_ADD_GAME)
+ *   - connect(): ανοίγει απλώς TCP socket
+ *   - getRandomNumber(): στέλνει SRG_REQUEST { gameName }
+ *                        λαμβάνει { randomNumber, hash }
+ *                        επαληθεύει hash τοπικά με το hashKey
  */
 public class SRGClient {
+
     private final String srgHost;
     private final int srgPort;
     private final String gameName;
-    private final String hashKey; // shared secret
+    private final String hashKey; // για τοπική επαλήθευση hash
     private Socket socket;
 
     public SRGClient(String srgHost, int srgPort, String gameName, String hashKey) {
@@ -31,60 +35,46 @@ public class SRGClient {
         this.hashKey = hashKey;
     }
 
-    /**
-     * Connect to SRG and send initial handshake with game info.
-     */
+    /** Ανοίγει TCP σύνδεση με τον SRG. Δεν απαιτείται handshake. */
     public void connect() throws IOException {
         socket = new Socket(srgHost, srgPort);
-
-        // Send initial message with game name and secret key
-        JSONObject initPayload = new JSONObject();
-        initPayload.put("gameName", gameName);
-        initPayload.put("hashKey", hashKey);
-        Message initMessage = new Message(MessageType.SRG_REQUEST, initPayload);
-        Protocol.sendMessage(socket, initMessage);
-
         System.out.println("[SRGClient] Connected for game: " + gameName);
     }
 
     /**
-     * Request a random number from the SRG.
-     * Verifies the SHA-256 hash before returning.
-     *
-     * @return the verified random number
-     * @throws IOException if connection fails
-     * @throws SecurityException if hash verification fails
+     * Στέλνει SRG_REQUEST { gameName } και λαμβάνει τυχαίο αριθμό + hash.
+     * Επαληθεύει: sha256(randomNumber + hashKey) == receivedHash
      */
     public synchronized int getRandomNumber() throws IOException {
-        // Send request for a number
-        JSONObject requestPayload = new JSONObject();
-        requestPayload.put("gameName", gameName);
-        Message request = new Message(MessageType.SRG_REQUEST, requestPayload);
-        Protocol.sendMessage(socket, request);
+        // Αποστολή: μόνο gameName
+        JSONObject req = new JSONObject();
+        req.put("gameName", gameName);
+        Protocol.sendMessage(socket, new Message(MessageType.SRG_REQUEST, req));
 
-        // Receive response with number and hash
+        // Λήψη απόκρισης
         Message response = Protocol.receiveMessage(socket);
         JSONObject payload = response.getPayload();
+
+        if ("ERROR".equals(payload.optString("status"))) {
+            throw new IOException("[SRGClient] SRG error: "
+                    + payload.optString("message", "unknown"));
+        }
+
         int randomNumber = payload.getInt("randomNumber");
         String receivedHash = payload.getString("hash");
 
-        // Verify hash: sha256(number + secret) must match
-        boolean valid = HashUtils.verifySHA256(randomNumber, hashKey, receivedHash);
-        if (!valid) {
-            throw new SecurityException("[SRGClient] Hash verification FAILED for game "
-                    + gameName + " | Number: " + randomNumber);
+        // Τοπική επαλήθευση
+        if (!HashUtils.verifySHA256(randomNumber, hashKey, receivedHash)) {
+            throw new SecurityException(
+                    "[SRGClient] Hash FAILED for '" + gameName
+                            + "' number=" + randomNumber);
         }
-
         return randomNumber;
     }
 
     public void close() {
         try {
-            if (socket != null && !socket.isClosed()) {
-                socket.close();
-            }
-        } catch (IOException e) {
-            // ignore
-        }
+            if (socket != null && !socket.isClosed()) socket.close();
+        } catch (IOException ignored) {}
     }
 }

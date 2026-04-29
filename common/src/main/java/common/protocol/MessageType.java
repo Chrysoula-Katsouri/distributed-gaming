@@ -16,6 +16,7 @@ public enum MessageType {
     MAP_RESPONSE,
     REDUCE_REQUEST,
     REDUCE_RESPONSE,
-    SRG_REQUEST,
-    SRG_RESPONSE
+    SRG_ADD_GAME,   // Master -> SRG: καταχώρηση παιχνιδιού (gameName + secret)
+    SRG_REQUEST,    // Worker -> SRG: αίτηση τυχαίου αριθμού (gameName)
+    SRG_RESPONSE    // SRG -> Worker: randomNumber + sha256(αριθμός+secret)
 }

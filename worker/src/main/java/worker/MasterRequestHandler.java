@@ -12,211 +12,198 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.net.Socket;
 
-/**
- * Handles requests from the Master server.
- * Each connection from the Master gets its own handler thread.
- *
- * Processes: ADD_GAME, REMOVE_GAME, MODIFY_GAME, SEARCH_REQUEST,
- * PLAY_REQUEST, RATE_GAME, ADD_BALANCE, PROFIT_BY_PROVIDER, PROFIT_BY_PLAYER
- */
 public class MasterRequestHandler implements Runnable {
+
     private final Socket masterSocket;
     private final GameStore gameStore;
     private final BetProcessor betProcessor;
-    private final String srgHost;
-    private final int srgPort;
+    private final SRGClientRegistry srgRegistry;
 
-    // One SRG client per game (lazy initialized)
-    private final java.util.HashMap<String, SRGClient> srgClients;
-
-    public MasterRequestHandler(Socket masterSocket, GameStore gameStore,
+    public MasterRequestHandler(Socket masterSocket,
+                                GameStore gameStore,
                                 BetProcessor betProcessor,
-                                String srgHost, int srgPort) {
+                                SRGClientRegistry srgRegistry) {
         this.masterSocket = masterSocket;
         this.gameStore = gameStore;
         this.betProcessor = betProcessor;
-        this.srgHost = srgHost;
-        this.srgPort = srgPort;
-        this.srgClients = new java.util.HashMap<>();
+        this.srgRegistry = srgRegistry;
     }
 
     @Override
     public void run() {
         try {
             System.out.println("[Worker] Master connected from " + masterSocket.getInetAddress());
-
-            // Keep processing messages until connection closes
             while (!masterSocket.isClosed()) {
                 Message request = Protocol.receiveMessage(masterSocket);
                 Message response = handleRequest(request);
-
-                if (response != null) {
-                    Protocol.sendMessage(masterSocket, response);
-                }
+                if (response != null) Protocol.sendMessage(masterSocket, response);
             }
         } catch (IOException e) {
             System.out.println("[Worker] Master disconnected: " + e.getMessage());
         } finally {
-            // Clean up SRG clients
-            for (SRGClient client : srgClients.values()) {
-                client.close();
-            }
-            try {
-                masterSocket.close();
-            } catch (IOException e) {
-                // ignore
-            }
+            try { masterSocket.close(); } catch (IOException ignored) {}
         }
     }
 
     private Message handleRequest(Message request) {
-        MessageType type = request.getType();
         JSONObject payload = request.getPayload();
-
-        switch (type) {
-            case ADD_GAME:
-                return handleAddGame(payload);
-            case REMOVE_GAME:
-                return handleRemoveGame(payload);
-            case MODIFY_GAME:
-                return handleModifyGame(payload);
+        switch (request.getType()) {
+            case ADD_GAME:           return handleAddGame(payload);
+            case REMOVE_GAME:        return handleRemoveGame(payload);
+            case MODIFY_GAME:        return handleModifyGame(payload);
             case SEARCH_REQUEST:
-            case MAP_REQUEST:
-                return handleSearch(payload);
-            case PLAY_REQUEST:
-                return handlePlay(payload);
-            case RATE_GAME:
-                return handleRate(payload);
-            case ADD_BALANCE:
-                return handleAddBalance(payload);
-            case PROFIT_BY_PROVIDER:
-                return handleProfitByProvider(payload);
-            case PROFIT_BY_PLAYER:
-                return handleProfitByPlayer(payload);
+            case MAP_REQUEST:        return handleMapRequest(payload);
+            case PLAY_REQUEST:       return handlePlay(payload);
+            case RATE_GAME:          return handleRate(payload);
+            case ADD_BALANCE:        return handleAddBalance(payload);
+            case PROFIT_BY_PROVIDER: return handleProfitByProviderMap(payload);
+            case PROFIT_BY_PLAYER:   return handleProfitByPlayerMap(payload);
             default:
-                System.out.println("[Worker] Unknown request type: " + type);
+                System.out.println("[Worker] Unknown type: " + request.getType());
                 return null;
         }
     }
 
+    // --- Game Management ---
+
     private Message handleAddGame(JSONObject payload) {
         Game game = new Game(payload);
         gameStore.addGame(game);
-
-        // Initialize SRG client for this game
-        try {
-            SRGClient srgClient = new SRGClient(srgHost, srgPort,
-                    game.getGameName(), game.getHashKey());
-            srgClient.connect();
-            srgClients.put(game.getGameName(), srgClient);
-        } catch (IOException e) {
-            System.out.println("[Worker] Failed to connect SRG for game "
-                    + game.getGameName() + ": " + e.getMessage());
-        }
-
-        JSONObject response = new JSONObject();
-        response.put("status", "OK");
-        response.put("gameName", game.getGameName());
-        return new Message(MessageType.ADD_GAME, response);
+        srgRegistry.register(game.getGameName(), game.getHashKey());
+        JSONObject resp = new JSONObject();
+        resp.put("status", "OK");
+        resp.put("gameName", game.getGameName());
+        return new Message(MessageType.ADD_GAME, resp);
     }
 
     private Message handleRemoveGame(JSONObject payload) {
         String gameName = payload.getString("gameName");
         gameStore.removeGame(gameName);
-
-        // Close SRG client for this game
-        SRGClient client = srgClients.remove(gameName);
-        if (client != null) client.close();
-
-        JSONObject response = new JSONObject();
-        response.put("status", "OK");
-        response.put("gameName", gameName);
-        return new Message(MessageType.REMOVE_GAME, response);
+        srgRegistry.remove(gameName);
+        JSONObject resp = new JSONObject();
+        resp.put("status", "OK");
+        resp.put("gameName", gameName);
+        return new Message(MessageType.REMOVE_GAME, resp);
     }
 
     private Message handleModifyGame(JSONObject payload) {
         String gameName = payload.getString("gameName");
-        String newRiskLevel = payload.getString("riskLevel");
-        gameStore.modifyGameRisk(gameName, newRiskLevel);
-
-        JSONObject response = new JSONObject();
-        response.put("status", "OK");
-        response.put("gameName", gameName);
-        return new Message(MessageType.MODIFY_GAME, response);
+        gameStore.modifyGameRisk(gameName, payload.getString("riskLevel"));
+        JSONObject resp = new JSONObject();
+        resp.put("status", "OK");
+        resp.put("gameName", gameName);
+        return new Message(MessageType.MODIFY_GAME, resp);
     }
 
-    private Message handleSearch(JSONObject filters) {
-        // This is the MAP function: filter games on this worker
-        JSONArray matchingGames = gameStore.searchGames(filters);
+    // --- MAP Requests → στέλνει αποτελέσματα απευθείας στον Reducer ---
+    // Σημαντικό: προωθεί numWorkers, reduceType, masterHost, masterPort
+    // που έστειλε ο MapReduceCoordinator, ώστε ο Reducer να ξέρει πού να στείλει το αποτέλεσμα
 
-        JSONObject response = new JSONObject();
-        response.put("games", matchingGames);
-        return new Message(MessageType.MAP_RESPONSE, response);
+    private Message handleMapRequest(JSONObject payload) {
+        String mapId       = payload.getString("mapId");
+        String reducerHost = payload.getString("reducerHost");
+        int reducerPort    = payload.getInt("reducerPort");
+
+        JSONArray results = gameStore.searchGames(payload);
+        sendToReducer(reducerHost, reducerPort, mapId, results, payload);
+
+        JSONObject resp = new JSONObject(); resp.put("status", "OK");
+        return new Message(MessageType.MAP_RESPONSE, resp);
     }
+
+    private Message handleProfitByProviderMap(JSONObject payload) {
+        String mapId       = payload.getString("mapId");
+        String reducerHost = payload.getString("reducerHost");
+        int reducerPort    = payload.getInt("reducerPort");
+
+        JSONArray results = gameStore.getProfitByProvider(payload.getString("providerName"));
+        sendToReducer(reducerHost, reducerPort, mapId, results, payload);
+
+        JSONObject resp = new JSONObject(); resp.put("status", "OK");
+        return new Message(MessageType.MAP_RESPONSE, resp);
+    }
+
+    private Message handleProfitByPlayerMap(JSONObject payload) {
+        String mapId       = payload.getString("mapId");
+        String reducerHost = payload.getString("reducerHost");
+        int reducerPort    = payload.getInt("reducerPort");
+
+        JSONObject profit = gameStore.getProfitByPlayer(payload.getString("playerId"));
+        JSONArray results = new JSONArray();
+        if (profit.length() > 0) results.put(profit);
+        sendToReducer(reducerHost, reducerPort, mapId, results, payload);
+
+        JSONObject resp = new JSONObject(); resp.put("status", "OK");
+        return new Message(MessageType.MAP_RESPONSE, resp);
+    }
+
+    /**
+     * Στέλνει map αποτελέσματα στον Reducer μέσω νέας TCP σύνδεσης.
+     * Περιλαμβάνει όλα τα metadata που χρειάζεται ο Reducer:
+     * numWorkers, reduceType, masterHost, masterPort
+     */
+    private void sendToReducer(String reducerHost, int reducerPort,
+                               String mapId, JSONArray results,
+                               JSONObject originalPayload) {
+        try {
+            Socket s = new Socket(reducerHost, reducerPort);
+            JSONObject payload = new JSONObject();
+            payload.put("mapId", mapId);
+            payload.put("results", results);
+            // Metadata που ο Reducer χρειάζεται για να ξέρει πότε είναι έτοιμος
+            // και πού να στείλει το αποτέλεσμα
+            payload.put("numWorkers",  originalPayload.getInt("numWorkers"));
+            payload.put("reduceType",  originalPayload.getString("reduceType"));
+            payload.put("masterHost",  originalPayload.getString("masterHost"));
+            payload.put("masterPort",  originalPayload.getInt("masterPort"));
+            Protocol.sendMessage(s, new Message(MessageType.MAP_RESPONSE, payload));
+            s.close();
+            System.out.println("[Worker] -> Reducer mapId=" + mapId + " count=" + results.length());
+        } catch (IOException e) {
+            System.out.println("[Worker] Failed to send to Reducer: " + e.getMessage());
+        }
+    }
+
+    // --- Player Actions ---
 
     private Message handlePlay(JSONObject payload) {
-        String gameName = payload.getString("gameName");
-        String playerId = payload.getString("playerId");
+        String gameName  = payload.getString("gameName");
+        String playerId  = payload.getString("playerId");
         double betAmount = payload.getDouble("betAmount");
 
-        SRGClient srgClient = srgClients.get(gameName);
-        JSONObject response = new JSONObject();
+        SRGClient srgClient = srgRegistry.get(gameName);
+        JSONObject resp = new JSONObject();
 
         if (srgClient == null) {
-            response.put("status", "ERROR");
-            response.put("message", "No SRG client for game: " + gameName);
-            return new Message(MessageType.PLAY_RESPONSE, response);
+            resp.put("status", "ERROR");
+            resp.put("message", "No SRG client for game: " + gameName);
+            return new Message(MessageType.PLAY_RESPONSE, resp);
         }
 
         BetResult result = betProcessor.processBet(gameName, playerId, betAmount, srgClient);
-
         if (result != null) {
-            response.put("status", "OK");
-            response.put("result", result.toJson());
+            resp.put("status", "OK");
+            resp.put("result", result.toJson());
         } else {
-            response.put("status", "ERROR");
-            response.put("message", "Bet failed. Check balance or game limits.");
+            resp.put("status", "ERROR");
+            resp.put("message", "Bet failed. Check balance or game limits.");
         }
-
-        return new Message(MessageType.PLAY_RESPONSE, response);
+        return new Message(MessageType.PLAY_RESPONSE, resp);
     }
 
     private Message handleRate(JSONObject payload) {
-        String gameName = payload.getString("gameName");
-        int rating = payload.getInt("rating");
-        gameStore.rateGame(gameName, rating);
-
-        JSONObject response = new JSONObject();
-        response.put("status", "OK");
-        return new Message(MessageType.RATE_GAME, response);
+        gameStore.rateGame(payload.getString("gameName"), payload.getInt("rating"));
+        JSONObject resp = new JSONObject(); resp.put("status", "OK");
+        return new Message(MessageType.RATE_GAME, resp);
     }
 
     private Message handleAddBalance(JSONObject payload) {
         String playerId = payload.getString("playerId");
-        double amount = payload.getDouble("amount");
+        double amount   = payload.getDouble("amount");
         gameStore.addPlayerBalance(playerId, amount);
-
-        JSONObject response = new JSONObject();
-        response.put("status", "OK");
-        response.put("newBalance", gameStore.getOrCreatePlayer(playerId).getBalance());
-        return new Message(MessageType.ADD_BALANCE, response);
-    }
-
-    private Message handleProfitByProvider(JSONObject payload) {
-        String providerName = payload.getString("providerName");
-        JSONArray profits = gameStore.getProfitByProvider(providerName);
-
-        JSONObject response = new JSONObject();
-        response.put("profits", profits);
-        return new Message(MessageType.MAP_RESPONSE, response);
-    }
-
-    private Message handleProfitByPlayer(JSONObject payload) {
-        String playerId = payload.getString("playerId");
-        JSONObject playerProfit = gameStore.getProfitByPlayer(playerId);
-
-        JSONObject response = new JSONObject();
-        response.put("playerProfit", playerProfit);
-        return new Message(MessageType.MAP_RESPONSE, response);
+        JSONObject resp = new JSONObject();
+        resp.put("status", "OK");
+        resp.put("newBalance", gameStore.getOrCreatePlayer(playerId).getBalance());
+        return new Message(MessageType.ADD_BALANCE, resp);
     }
 }

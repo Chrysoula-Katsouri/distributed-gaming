@@ -3,41 +3,49 @@ package srg;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Secure Random Generator Server.
  *
- * A separate TCP server that Workers connect to when they need
- * random numbers for betting. Each game gets its own connection
- * and its own producer-consumer buffer.
+ * Κεντρική αρχιτεκτονική:
+ *   - Κρατάει ένα shared gameRegistry: gameName → GameEntry (ουρά + secret)
+ *   - Κάθε σύνδεση (από Master ή Worker) εξυπηρετείται από SRGConnectionHandler
+ *
+ * Ροή:
+ *   1. Master στέλνει SRG_ADD_GAME {gameName, secret}
+ *      → SRG δημιουργεί GameEntry (ουρά + producer) για το παιχνίδι
+ *   2. Worker στέλνει SRG_REQUEST {gameName}
+ *      → SRG παίρνει αριθμό από την ουρά του παιχνιδιού,
+ *        επιστρέφει randomNumber + sha256(αριθμός+secret)
  *
  * Usage: java srg.SRGServer <port>
- * Example: java srg.SRGServer 8000
  */
 public class SRGServer {
 
     private final int port;
-    private ServerSocket serverSocket;
+    // Shared registry: gameName -> GameEntry
+    private final Map<String, GameEntry> gameRegistry;
 
     public SRGServer(int port) {
         this.port = port;
+        this.gameRegistry = new HashMap<>();
     }
 
     public void start() {
         try {
-            serverSocket = new ServerSocket(port);
+            ServerSocket serverSocket = new ServerSocket(port);
             System.out.println("[SRG Server] Listening on port " + port);
 
             while (true) {
-                // Accept a new Worker connection (one per game)
-                Socket workerSocket = serverSocket.accept();
-                System.out.println("[SRG Server] New worker connected from "
-                        + workerSocket.getInetAddress());
+                Socket clientSocket = serverSocket.accept();
+                System.out.println("[SRG Server] New connection from "
+                        + clientSocket.getInetAddress());
 
-                // Each game gets its own handler thread with its own buffer
-                GameGeneratorHandler handler = new GameGeneratorHandler(workerSocket);
-                Thread handlerThread = new Thread(handler);
-                handlerThread.start();
+                SRGConnectionHandler handler =
+                        new SRGConnectionHandler(clientSocket, gameRegistry);
+                new Thread(handler).start();
             }
         } catch (IOException e) {
             System.out.println("[SRG Server] Error: " + e.getMessage());
@@ -45,12 +53,8 @@ public class SRGServer {
     }
 
     public static void main(String[] args) {
-        int port = 8000; // default
-        if (args.length > 0) {
-            port = Integer.parseInt(args[0]);
-        }
-
-        SRGServer server = new SRGServer(port);
-        server.start();
+        int port = 8000;
+        if (args.length > 0) port = Integer.parseInt(args[0]);
+        new SRGServer(port).start();
     }
 }
