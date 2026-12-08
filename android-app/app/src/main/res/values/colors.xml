@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+
+    <!-- Casino παλέτα -->
+    <color name="casino_dark">#0F1626</color>
+    <color name="casino_dark_secondary">#1A2332</color>
+    <color name="casino_gold">#FFD700</color>
+    <color name="casino_gold_dark">#B8860B</color>
+    <color name="casino_red">#C81E1E</color>
+    <color name="casino_green">#0F9D58</color>
+    <color name="casino_purple">#6B2D8C</color>
+    <color name="casino_text_light">#E8E8E8</color>
+    <color name="casino_text_muted">#9CA3AF</color>
+    <color name="casino_card">#1E293B</color>
+    <color name="casino_border">#374151</color>
+</resources>

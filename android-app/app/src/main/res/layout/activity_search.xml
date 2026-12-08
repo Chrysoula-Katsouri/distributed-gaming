@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/gradient_bg"
+    android:orientation="vertical">
+
+    <!-- Header -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:padding="20dp"
+        android:orientation="vertical"
+        android:gravity="center">
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="🎮 SEARCH GAMES"
+            android:textColor="@color/casino_gold"
+            android:textSize="22sp"
+            android:textStyle="bold"
+            android:letterSpacing="0.15"/>
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Find your perfect game"
+            android:textColor="@color/casino_text_muted"
+            android:textSize="12sp"/>
+    </LinearLayout>
+
+    <!-- Filters card -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:background="@drawable/card_bg"
+        android:padding="16dp"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Risk Level"
+            android:textColor="@color/casino_text_muted"
+            android:textSize="12sp"/>
+        <Spinner
+            android:id="@+id/spinnerRisk"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/input_bg"
+            android:padding="8dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="10dp"/>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Bet Category"
+            android:textColor="@color/casino_text_muted"
+            android:textSize="12sp"/>
+        <Spinner
+            android:id="@+id/spinnerBetCat"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/input_bg"
+            android:padding="8dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="10dp"/>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Min Stars ⭐"
+            android:textColor="@color/casino_text_muted"
+            android:textSize="12sp"/>
+        <EditText
+            android:id="@+id/editMinStars"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/input_bg"
+            android:padding="12dp"
+            android:inputType="number"
+            android:hint="0"
+            android:textColor="@color/casino_text_light"
+            android:textColorHint="@color/casino_text_muted"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="12dp"/>
+
+        <Button
+            android:id="@+id/btnSearch"
+            android:layout_width="match_parent"
+            android:layout_height="50dp"
+            android:background="@drawable/button_gold"
+            android:text="🔍  SEARCH"
+            android:textColor="@color/casino_dark"
+            android:textStyle="bold"
+            android:letterSpacing="0.2"/>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/textInfo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text=""
+        android:textColor="@color/casino_text_muted"
+        android:padding="16dp"
+        android:gravity="center"/>
+
+    <ListView
+        android:id="@+id/listGames"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:divider="@null"
+        android:dividerHeight="0dp"
+        android:paddingHorizontal="16dp"
+        android:paddingBottom="16dp"/>
+
+</LinearLayout>
