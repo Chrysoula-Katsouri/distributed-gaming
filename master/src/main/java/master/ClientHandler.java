@@ -94,7 +94,7 @@ public class ClientHandler implements Runnable {
     private Message handleReduceResponse(Message request) {
         JSONObject payload = request.getPayload();
         String mapId = payload.getString("mapId");
-        resultStore.storeResult(mapId, payload);
+        resultStore.addResult(mapId, payload);
         System.out.println("[Master] Received REDUCE_RESPONSE for mapId=" + mapId);
         return null; // δεν χρειάζεται απάντηση στον Reducer
     }
